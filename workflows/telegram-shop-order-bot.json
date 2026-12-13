@@ -1,0 +1,437 @@
+{
+  "name": "Telegram Shop Order Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🛍 Telegram Shop Order Bot\nCustomer sends an order in a simple Persian template → it is parsed, priced from the catalog, saved to Google Sheets, confirmed to the customer and pushed to the admin chat.\n\n**Setup**\n1. Add *Telegram API* + *Google Sheets OAuth2* credentials\n2. Set `ADMIN_CHAT_ID` and `CATALOG` in **Parse Order**\n3. Put your Sheet ID in **Save Order to Sheet** (tab `Orders`)\n4. Activate",
+        "height": 260,
+        "width": 520
+      },
+      "id": "58ed8ca3-50a9-8094-2eca-7a1df43404d0",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "50a92535-5c79-fd10-e276-dbb1c85f8f8a",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "b85acc42-21a1-4c03-eb7d-1abd6364b73a"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ================= SETTINGS (edit these) =================\n// Telegram chat ID of the shop owner / admin group that receives new-order alerts\nconst ADMIN_CHAT_ID = '123456789';\n// Product catalog: name -> unit price in Toman. Matching is case/space-insensitive.\nconst CATALOG = {\n  'تیشرت': 450000,\n  'هودی': 980000,\n  'کلاه': 220000,\n  'ماگ': 180000,\n};\n// =========================================================\n\nconst toEn = (s) => String(s ?? '')\n  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))\n  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));\nconst norm = (s) => toEn(s).replace(/\\u200c/g, ' ').replace(/ي/g, 'ی').replace(/ك/g, 'ک').trim();\n\nconst HELP = [\n  '👋 سلام! برای ثبت سفارش، پیام را دقیقاً با این قالب بفرستید:',\n  '',\n  'محصول: تیشرت',\n  'تعداد: 2',\n  'تلفن: 09121234567',\n  'آدرس: مشهد، بلوار وکیل‌آباد، ...',\n  '',\n  '🛍 محصولات: ' + Object.keys(CATALOG).join('، '),\n].join('\\n');\n\nconst out = [];\nfor (const item of $input.all()) {\n  const msg = item.json.message || item.json.edited_message || {};\n  const from = msg.from || {};\n  const chatId = msg.chat?.id ?? from.id;\n  const text = norm(msg.text || '');\n\n  const fields = {};\n  for (const line of text.split(/\\r?\\n/)) {\n    const m = line.match(/^\\s*([^:：]+)\\s*[:：]\\s*(.+)$/);\n    if (m) fields[m[1].trim()] = m[2].trim();\n  }\n  const pick = (...keys) => { for (const k of keys) if (fields[k]) return fields[k]; return ''; };\n\n  const product = pick('محصول', 'کالا', 'product');\n  const quantity = parseInt(pick('تعداد', 'qty', 'quantity'), 10) || 0;\n  const phone = pick('تلفن', 'موبایل', 'شماره', 'phone').replace(/[^\\d+]/g, '');\n  const address = pick('آدرس', 'نشانی', 'address');\n\n  const key = Object.keys(CATALOG).find((p) => norm(p).toLowerCase() === product.toLowerCase());\n  const unitPrice = key ? CATALOG[key] : 0;\n\n  const errors = [];\n  if (!product) errors.push('نام محصول');\n  if (quantity < 1) errors.push('تعداد');\n  if (!/^(\\+98|0)?9\\d{9}$/.test(phone)) errors.push('شماره موبایل معتبر');\n  if (!address) errors.push('آدرس');\n\n  const now = new Date();\n  const tz = 'Asia/Tehran';\n  const dateIso = now.toLocaleDateString('en-CA', { timeZone: tz }); // YYYY-MM-DD\n  const timeStr = now.toLocaleTimeString('en-GB', { timeZone: tz, hour12: false });\n  const dateFa = now.toLocaleDateString('fa-IR-u-ca-persian', { timeZone: tz });\n\n  out.push({\n    json: {\n      isOrder: errors.length === 0,\n      isStart: text.startsWith('/start') || text.startsWith('/help'),\n      missing: errors.join('، '),\n      helpText: HELP,\n      adminChatId: ADMIN_CHAT_ID,\n      orderId: 'ORD-' + dateIso.replace(/-/g, '').slice(2) + '-' + String(now.getTime()).slice(-5),\n      dateIso,\n      dateFa,\n      time: timeStr,\n      chatId,\n      customerName: [from.first_name, from.last_name].filter(Boolean).join(' '),\n      username: from.username ? '@' + from.username : '',\n      product: key || product,\n      quantity,\n      unitPrice,\n      total: unitPrice * quantity,\n      phone,\n      address,\n      status: key ? 'جدید' : 'نیاز به قیمت‌گذاری',\n    },\n  });\n}\nreturn out;\n"
+      },
+      "id": "f2e357cd-908a-82fe-c532-e2c3ae096eb6",
+      "name": "Parse Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0ff2f7ce-831c-949a-2bf1-ecadd7af4007",
+              "leftValue": "={{ $json.isOrder }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "5040d336-13c6-81b6-b0f0-a269e7b76ba4",
+      "name": "Valid Order?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $('Parse Order').item.json.dateIso }}",
+            "Date (Jalali)": "={{ $('Parse Order').item.json.dateFa }}",
+            "Time": "={{ $('Parse Order').item.json.time }}",
+            "Order ID": "={{ $('Parse Order').item.json.orderId }}",
+            "Customer": "={{ $('Parse Order').item.json.customerName }}",
+            "Username": "={{ $('Parse Order').item.json.username }}",
+            "Chat ID": "={{ $('Parse Order').item.json.chatId }}",
+            "Phone": "={{ $('Parse Order').item.json.phone }}",
+            "Product": "={{ $('Parse Order').item.json.product }}",
+            "Quantity": "={{ $('Parse Order').item.json.quantity }}",
+            "Unit Price": "={{ $('Parse Order').item.json.unitPrice }}",
+            "Total": "={{ $('Parse Order').item.json.total }}",
+            "Address": "={{ $('Parse Order').item.json.address }}",
+            "Status": "={{ $('Parse Order').item.json.status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Date (Jalali)",
+              "displayName": "Date (Jalali)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Time",
+              "displayName": "Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Order ID",
+              "displayName": "Order ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Customer",
+              "displayName": "Customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Username",
+              "displayName": "Username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Chat ID",
+              "displayName": "Chat ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Product",
+              "displayName": "Product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Quantity",
+              "displayName": "Quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Unit Price",
+              "displayName": "Unit Price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Total",
+              "displayName": "Total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "2a6fc89b-2170-4262-e47c-3c682b438911",
+      "name": "Save Order to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Order').item.json.chatId }}",
+        "text": "=✅ <b>سفارش شما ثبت شد!</b>\n\n🆔 کد سفارش: <code>{{ $('Parse Order').item.json.orderId }}</code>\n📦 محصول: {{ $('Parse Order').item.json.product }}\n🔢 تعداد: {{ $('Parse Order').item.json.quantity.toLocaleString('fa-IR') }}\n💰 مبلغ: {{ $('Parse Order').item.json.total ? $('Parse Order').item.json.total.toLocaleString('fa-IR') + ' تومان' : 'پس از بررسی اعلام می‌شود' }}\n📍 آدرس: {{ $('Parse Order').item.json.address }}\n\nهمکاران ما به‌زودی برای هماهنگی ارسال با شما تماس می‌گیرند. 🙏",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d2e22cbd-9d54-15c3-577d-de4b02e74b9d",
+      "name": "Confirm to Customer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "41c4bfca-7972-aeea-09c3-6795cdfd4d9f"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Order').item.json.adminChatId }}",
+        "text": "=🛒 <b>سفارش جدید</b> — <code>{{ $('Parse Order').item.json.orderId }}</code>\n\n👤 {{ $('Parse Order').item.json.customerName }} {{ $('Parse Order').item.json.username }}\n📞 {{ $('Parse Order').item.json.phone }}\n📦 {{ $('Parse Order').item.json.product }} × {{ $('Parse Order').item.json.quantity }}\n💰 {{ $('Parse Order').item.json.total.toLocaleString('fa-IR') }} تومان\n📍 {{ $('Parse Order').item.json.address }}\n🕒 {{ $('Parse Order').item.json.dateFa }} — {{ $('Parse Order').item.json.time }}\n📌 وضعیت: {{ $('Parse Order').item.json.status }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "40730dc2-8e66-3be5-94c8-be484394ced4",
+      "name": "Notify Admin",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "0832e008-a5c1-bea8-74f6-1f041528cc2e"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.isStart ? '' : '⚠️ این موارد در سفارش شما ناقص است: ' + $json.missing + '\\n\\n' }}{{ $json.helpText }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "5ccb3dad-d15f-4be5-72a4-f48f8075e074",
+      "name": "Send Order Guide",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        220
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "ce521e32-de9f-356f-d183-e54b44cc1ea7"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Order": {
+      "main": [
+        [
+          {
+            "node": "Valid Order?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Order?": {
+      "main": [
+        [
+          {
+            "node": "Save Order to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Order Guide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Order to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Confirm to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm to Customer": {
+      "main": [
+        [
+          {
+            "node": "Notify Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "10fe1d62-9f6d-a33e-c912-0e50e47f72fb",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
