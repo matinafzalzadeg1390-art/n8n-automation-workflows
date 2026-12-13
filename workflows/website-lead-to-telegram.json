@@ -1,0 +1,418 @@
+{
+  "name": "Website Lead to Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🌐 Website Lead → Telegram\nYour contact form POSTs to this webhook. The lead is cleaned and validated, saved to Google Sheets, sent instantly to the owner on Telegram, and the form gets a JSON reply.\n\n**Setup**\n1. Add *Telegram API* + *Google Sheets OAuth2* credentials\n2. Set your chat ID in **Alert Owner on Telegram**\n3. Put your Sheet ID in **Save Lead to Sheet** (tab `Leads`)\n4. Activate and point the form at the *Production URL*",
+        "height": 280,
+        "width": 540
+      },
+      "id": "062dccc7-dbfb-fba6-2873-9c1e463c138d",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "63e55e37-3363-1202-a5e2-b70a32e32b01",
+      "name": "Contact Form Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "webhookId": "23b5f71a-574b-2de2-72f1-f28628700a63"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalizes the website form payload (JSON or form-urlencoded) before validation.\nconst toEn = (s) => String(s ?? '')\n  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))\n  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));\nconst clean = (s, max = 500) => toEn(s).replace(/\\s+/g, ' ').trim().slice(0, max);\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nreturn $input.all().map((item) => {\n  const b = item.json.body || {};\n  const h = item.json.headers || {};\n  let phone = clean(b.phone || b.mobile || b.tel, 20).replace(/[^\\d+]/g, '');\n  if (phone.startsWith('+98')) phone = '0' + phone.slice(3);\n  else if (phone.startsWith('98') && phone.length === 12) phone = '0' + phone.slice(2);\n  else if (/^9\\d{9}$/.test(phone)) phone = '0' + phone;\n  const email = clean(b.email, 120).toLowerCase();\n  const now = new Date();\n  const tz = 'Asia/Tehran';\n  const data = {\n    name: clean(b.name || b.full_name, 100),\n    phone,\n    email,\n    service: clean(b.service || b.subject, 120),\n    message: toEn(b.message || '').trim().slice(0, 2000),\n    source: clean(b.page || h.referer || h.origin || 'website', 200),\n    honeypot: clean(b.website || b._gotcha, 200), // must stay empty (spam trap)\n    phoneValid: /^09\\d{9}$/.test(phone),\n    emailValid: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email),\n    leadId: 'LEAD-' + now.getTime().toString(36).toUpperCase(),\n    dateIso: now.toLocaleDateString('en-CA', { timeZone: tz }),\n    dateFa: now.toLocaleDateString('fa-IR-u-ca-persian', { timeZone: tz }),\n    time: now.toLocaleTimeString('en-GB', { timeZone: tz, hour12: false }),\n  };\n  data.contactValid = data.phoneValid || data.emailValid;\n  data.alertText = [\n    '🔔 <b>سرنخ جدید از سایت</b>',\n    '',\n    `👤 نام: ${esc(data.name)}`,\n    data.phone ? `📞 تلفن: <code>${esc(data.phone)}</code>` : null,\n    data.email ? `✉️ ایمیل: ${esc(data.email)}` : null,\n    data.service ? `🧩 خدمت: ${esc(data.service)}` : null,\n    data.message ? `💬 پیام:\\n${esc(data.message)}` : null,\n    '',\n    `🌐 منبع: ${esc(data.source)}`,\n    `🕒 ${data.dateFa} — ${data.time}`,\n    `🆔 ${data.leadId}`,\n  ].filter((l) => l !== null).join('\\n');\n  return { json: data };\n});\n"
+      },
+      "id": "772eaab9-1554-ed54-cdd2-841e27e68c62",
+      "name": "Normalize Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "21b6d81f-fe04-c52f-97b8-67b2c6317ad1",
+              "leftValue": "={{ $json.name }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "e8259dd8-b54d-ad27-6071-cf280e5cf7b2",
+              "leftValue": "={{ $json.contactValid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "00f0965b-5c45-9429-4e35-822e2ff6f09e",
+              "leftValue": "={{ $json.honeypot }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "624fb8a6-6aab-e438-77e5-f17876995c2d",
+      "name": "Is Valid Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $('Normalize Lead').item.json.dateIso }}",
+            "Date (Jalali)": "={{ $('Normalize Lead').item.json.dateFa }}",
+            "Time": "={{ $('Normalize Lead').item.json.time }}",
+            "Lead ID": "={{ $('Normalize Lead').item.json.leadId }}",
+            "Name": "={{ $('Normalize Lead').item.json.name }}",
+            "Phone": "={{ $('Normalize Lead').item.json.phone }}",
+            "Email": "={{ $('Normalize Lead').item.json.email }}",
+            "Service": "={{ $('Normalize Lead').item.json.service }}",
+            "Message": "={{ $('Normalize Lead').item.json.message }}",
+            "Source": "={{ $('Normalize Lead').item.json.source }}",
+            "Status": "=جدید"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Date (Jalali)",
+              "displayName": "Date (Jalali)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Time",
+              "displayName": "Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Lead ID",
+              "displayName": "Lead ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Service",
+              "displayName": "Service",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Message",
+              "displayName": "Message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Source",
+              "displayName": "Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "04c38bfb-b757-cff1-daa0-0bf8f49e807d",
+      "name": "Save Lead to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Normalize Lead').item.json.alertText }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "9e939014-2f8c-83c6-e1b4-a6e54f718ff3",
+      "name": "Alert Owner on Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "c5001695-9e22-c875-a379-e7f89a4666e4"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": true,\n  \"lead_id\": \"{{ $('Normalize Lead').item.json.leadId }}\",\n  \"message\": \"پیام شما دریافت شد. به‌زودی با شما تماس می‌گیریم.\"\n}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "ab3bbc39-20af-47ed-0c69-99dfe3d3e388",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": false,\n  \"error\": \"validation_failed\",\n  \"message\": \"لطفاً نام و یک شماره موبایل یا ایمیل معتبر وارد کنید.\"\n}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "2c41a17d-23ae-1cbd-5b15-09cd66f6aefa",
+      "name": "Respond Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        220
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Contact Form Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Lead": {
+      "main": [
+        [
+          {
+            "node": "Is Valid Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Valid Lead?": {
+      "main": [
+        [
+          {
+            "node": "Save Lead to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Lead to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Alert Owner on Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Owner on Telegram": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "5971d45b-7385-0cf2-2378-26b73f496748",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
