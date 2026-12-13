@@ -1,0 +1,38 @@
+<!-- Minimal contact form wired to the "Website Lead to Telegram" workflow.
+     Replace the action URL with your n8n Production webhook URL. -->
+<form id="lead-form" dir="rtl">
+  <input name="name" placeholder="نام و نام خانوادگی" required>
+  <input name="phone" placeholder="شماره موبایل" inputmode="tel">
+  <input name="email" type="email" placeholder="ایمیل (اختیاری)">
+  <select name="service">
+    <option>ربات تلگرام</option>
+    <option>اتوماسیون n8n</option>
+    <option>طراحی سایت</option>
+  </select>
+  <textarea name="message" placeholder="پیام شما"></textarea>
+  <!-- honeypot: hidden from humans, bots fill it -->
+  <input name="website" style="display:none" tabindex="-1" autocomplete="off">
+  <button type="submit">ارسال</button>
+  <p id="lead-status"></p>
+</form>
+<script>
+  const WEBHOOK_URL = 'https://YOUR-N8N-DOMAIN/webhook/website-lead';
+  document.getElementById('lead-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    body.page = location.href;
+    const status = document.getElementById('lead-status');
+    try {
+      const res = await fetch(WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      status.textContent = data.message;
+      if (data.ok) e.target.reset();
+    } catch {
+      status.textContent = 'خطا در ارسال. لطفاً دوباره تلاش کنید.';
+    }
+  });
+</script>
