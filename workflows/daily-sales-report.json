@@ -1,0 +1,155 @@
+{
+  "name": "Daily Sales Report",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📊 Daily Sales Report\nEvery night at **21:00 Asia/Tehran** it reads the `Orders` sheet (filled by the Telegram Shop Order Bot), keeps today's rows, computes totals and top products and sends a Persian report to Telegram.\n\n**Setup**\n1. Add *Telegram API* + *Google Sheets OAuth2* credentials\n2. Put your Sheet ID in **Read Orders Sheet**\n3. Set the report chat ID in **Send Report to Telegram**\n4. Check *Settings → Timezone* = Asia/Tehran, then Activate",
+        "height": 280,
+        "width": 540
+      },
+      "id": "36b2fa70-7645-c3bf-9ecc-aa4f3c15ffa5",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 21
+            }
+          ]
+        }
+      },
+      "id": "46702f19-0912-8c13-88aa-d5e438507179",
+      "name": "Every Day at 21:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "1a908b2a-c741-42a4-ad6c-567b6498da5d",
+      "name": "Read Orders Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        100
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds today's sales report from the \"Orders\" sheet rows.\nconst tz = 'Asia/Tehran';\nconst now = new Date();\nconst today = now.toLocaleDateString('en-CA', { timeZone: tz }); // YYYY-MM-DD\nconst parts = Object.fromEntries(new Intl.DateTimeFormat('fa-IR-u-ca-persian', {\n  timeZone: tz, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',\n}).formatToParts(now).map((p) => [p.type, p.value]));\nconst todayFa = `${parts.weekday} ${parts.day} ${parts.month} ${parts.year}`; // e.g. شنبه ۲۱ آذر ۱۴۰۵\nconst todayJalaliShort = now.toLocaleDateString('fa-IR-u-ca-persian', { timeZone: tz }); // e.g. ۱۴۰۵/۹/۲۱\n\nconst toEn = (s) => String(s ?? '').replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));\nconst num = (v) => Number(toEn(v).replace(/[^\\d.-]/g, '')) || 0;\nconst fa = (n) => Number(n).toLocaleString('fa-IR');\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst rows = $input.all()\n  .map((i) => i.json)\n  // Match on the ISO \"Date\" column; fall back to \"Date (Jalali)\" in case Sheets reformatted the date\n  .filter((r) => r && (String(r['Date'] ?? '').trim() === today\n    || String(r['Date (Jalali)'] ?? '').trim() === todayJalaliShort))\n  .filter((r) => String(r['Status'] ?? '') !== 'لغو شده');\n\nlet revenue = 0;\nlet items = 0;\nconst products = {};\nconst customers = new Set();\nfor (const r of rows) {\n  const qty = num(r['Quantity']);\n  const total = num(r['Total']);\n  revenue += total;\n  items += qty;\n  customers.add(String(r['Chat ID'] || r['Phone'] || r['Customer']));\n  const p = String(r['Product'] || 'نامشخص');\n  products[p] = products[p] || { qty: 0, revenue: 0 };\n  products[p].qty += qty;\n  products[p].revenue += total;\n}\n\nconst top = Object.entries(products)\n  .sort((a, b) => b[1].revenue - a[1].revenue || b[1].qty - a[1].qty)\n  .slice(0, 5);\nconst medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣'];\nconst avg = rows.length ? Math.round(revenue / rows.length) : 0;\n\nconst lines = [\n  `📊 <b>گزارش فروش روزانه</b>`,\n  `📅 ${esc(todayFa)}`,\n  '',\n];\nif (!rows.length) {\n  lines.push('امروز سفارشی ثبت نشده است. 💤');\n} else {\n  lines.push(\n    `🧾 تعداد سفارش‌ها: <b>${fa(rows.length)}</b>`,\n    `📦 تعداد اقلام: <b>${fa(items)}</b>`,\n    `👥 مشتریان یکتا: <b>${fa(customers.size)}</b>`,\n    `💰 فروش کل: <b>${fa(revenue)} تومان</b>`,\n    `📈 میانگین هر سفارش: <b>${fa(avg)} تومان</b>`,\n    '',\n    `🏆 <b>پرفروش‌ترین محصولات:</b>`,\n    ...top.map(([name, v], i) => `${medals[i]} ${esc(name)} — ${fa(v.qty)} عدد — ${fa(v.revenue)} تومان`),\n  );\n}\nlines.push('', '🤖 ارسال خودکار با n8n');\n\nreturn [{\n  json: {\n    date: today,\n    orders: rows.length,\n    items,\n    revenue,\n    uniqueCustomers: customers.size,\n    topProducts: top.map(([name, v]) => ({ name, ...v })),\n    report: lines.join('\\n'),\n  },\n}];\n"
+      },
+      "id": "0b6d5a9e-6d04-2a64-d2a7-f418337cff55",
+      "name": "Build Daily Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.report }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "dd314a4f-64a4-3306-620c-35305f19d39e",
+      "name": "Send Report to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      },
+      "webhookId": "b8d8e424-d665-472c-b8a1-df04a36e4a30"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every Day at 21:00": {
+      "main": [
+        [
+          {
+            "node": "Read Orders Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Orders Sheet": {
+      "main": [
+        [
+          {
+            "node": "Build Daily Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Daily Report": {
+      "main": [
+        [
+          {
+            "node": "Send Report to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "becc2607-ee64-a479-edbb-c60456acfc2d",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
