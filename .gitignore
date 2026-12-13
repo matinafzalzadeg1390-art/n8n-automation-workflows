@@ -1,0 +1,19 @@
+# n8n local data & secrets
+.n8n/
+*.sqlite
+*.sqlite-journal
+.env
+.env.*
+!.env.example
+credentials*.json
+*-credentials.json
+
+# Node
+node_modules/
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
